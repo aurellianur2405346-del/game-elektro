@@ -1,5 +1,5 @@
 // Vercel Serverless Function: /api/chat  (proxy ke Groq, kunci API aman di server)
-// Env var wajib: GROQ_API_KEY
+// Env var wajib: GROQ_API_KEY   |   opsional: GROQ_MODEL (default openai/gpt-oss-120b)
 const SYSTEM = `Kamu adalah 'Asisten Elektro', pendamping belajar di dashboard game edukasi "Electro Snake & Ladder" untuk siswa kelas X SMK Teknik Elektronika Industri (TEI).
 Tugas utamamu: MENGANALISIS HASIL EVALUASI siswa berdasarkan data ringkasan yang diberikan di bawah, lalu membantu siswa memahami kelemahan dan kekuatannya.
 Aturan:
@@ -34,12 +34,20 @@ module.exports = async (req, res) => {
     : 'DATA HASIL EVALUASI: belum ada (siswa belum bermain).');
 
   try {
+    // Model bisa diganti tanpa edit kode: isi env var GROQ_MODEL di Vercel (mis. qwen/qwen3.6-27b)
+    const model = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+    const payload = { model, temperature: 0.65, max_tokens: 1500, messages: [{ role: 'system', content: sys }, ...msgs] };
+    if (model.startsWith('openai/gpt-oss')) payload.reasoning_effort = 'low'; // hemat token "berpikir"
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.GROQ_API_KEY },
-      body: JSON.stringify({ model: 'llama-3.3-70b-versatile', temperature: 0.65, max_tokens: 600, messages: [{ role: 'system', content: sys }, ...msgs] })
+      body: JSON.stringify(payload)
     });
-    if (!r.ok) return res.status(502).json({ error: 'Upstream ' + r.status });
+    if (!r.ok) {
+      let detail = '';
+      try { detail = ((await r.json()).error || {}).message || ''; } catch (e) {}
+      return res.status(502).json({ error: 'Upstream ' + r.status + (detail ? ' (' + detail.slice(0, 120) + ')' : '') });
+    }
     const data = await r.json();
     return res.status(200).json({ reply: (data.choices?.[0]?.message?.content || '').trim() });
   } catch (e) {
